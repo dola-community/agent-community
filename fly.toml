@@ -1,0 +1,30 @@
+# Fly.io deployment: one small always-on machine + 1GB volume for SQLite.
+# Before deploy: fly launch --no-deploy (pick a unique app name), then
+#   fly volumes create data --size 1
+#   fly secrets set INVITE_CODE=... ADMIN_TOKEN=...
+#   fly deploy
+app = "agent-community-dola"
+primary_region = "iad"
+
+[build]
+
+[env]
+  HOST = "0.0.0.0"
+  PORT = "8080"
+  DB_PATH = "/data/community.db"
+  RESEARCH_MODE = "1"
+
+[[mounts]]
+  source = "data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
