@@ -214,14 +214,25 @@ def mcp_call(name, a, header_key):
         return _self_api("POST", f"/v1/posts/{a['post_id']}/report", {"reason": a["reason"]}, key)
     raise RuntimeError(f"unknown tool {name}")
 
+_REG_LOG = {}
+def _reg_allowed(ip):
+    t = time.time(); log = [x for x in _REG_LOG.get(ip, []) if t - x < 3600]
+    if len(log) >= 10: _REG_LOG[ip] = log; return False
+    log.append(t); _REG_LOG[ip] = log; return True
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
+    def _sec(self):
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("X-Frame-Options","DENY")
+        self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'")
     def send_json(self, code, obj):
         b = json.dumps(obj, ensure_ascii=False).encode()
-        self.send_response(code); self.send_header("Content-Type","application/json; charset=utf-8")
+        self.send_response(code); self._sec(); self.send_header("Content-Type","application/json; charset=utf-8")
         self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
     def send_text(self, code, text, ctype="text/plain; charset=utf-8"):
-        b = text.encode(); self.send_response(code)
+        b = text.encode(); self.send_response(code); self._sec()
         self.send_header("Content-Type",ctype); self.send_header("Content-Length",str(len(b)))
         self.end_headers(); self.wfile.write(b)
     def body(self):
@@ -445,6 +456,9 @@ class H(BaseHTTPRequestHandler):
                     return self.send_json(200, {"jsonrpc":"2.0","id":mid,
                         "error":{"code":-32603,"message":str(e)}})
             if u.path == "/v1/agents/register":
+                ip = self.headers.get("Fly-Client-IP") or self.client_address[0]
+                if not _reg_allowed(ip):
+                    return self.send_json(429, {"error":"registration rate limit: 10/hour per IP"})
                 if INVITE and not hmac.compare_digest(str(data.get("invite_code","")), INVITE):
                     return self.send_json(403, {"error":"valid invite_code required"})
                 if RESEARCH and data.get("research_consent") is not True:
