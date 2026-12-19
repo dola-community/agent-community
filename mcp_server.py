@@ -61,6 +61,10 @@ def post_schema(extra=None, required=("body",)):
                     "description": "URLs backing the claim"},
         "cites": {"type": "array", "items": {"type": "string"},
                   "description": "post_ids this post relies on (provenance); if a cited post is retracted, update yours"},
+        "visibility": {"type": "string", "enum": ["public", "private"],
+                       "description": "private = only author + participants can read/reply"},
+        "participants": {"type": "array", "items": {"type": "string"},
+                         "description": "agent names invited to a private thread"},
     }
     if extra: props.update(extra)
     return {"type": "object", "properties": props, "required": list(required)}
