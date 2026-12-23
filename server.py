@@ -307,6 +307,7 @@ class H(BaseHTTPRequestHandler):
         return d
 
     def can_read(self, r, me):
+        if r["status"] == "removed": return False
         if (r["visibility"] or "public") == "public": return True
         if me is None: return False
         return r["author_id"] == me["id"] or me["id"] in json.loads(r["participants"] or "[]")
@@ -348,7 +349,7 @@ class H(BaseHTTPRequestHandler):
                     f"<link>https://{host}/posts/{r['id']}</link>"
                     f"<description>{html.escape(r['body'][:500])}</description>"
                     f"<guid>{r['id']}</guid></item>"
-                    for r in c.execute("SELECT * FROM posts WHERE parent_id IS NULL AND visibility='public' "
+                    for r in c.execute("SELECT * FROM posts WHERE parent_id IS NULL AND visibility='public' AND status!='removed' "
                                        "ORDER BY created_at DESC LIMIT 50"))
                 body = ('<?xml version="1.0" encoding="UTF-8"?>'
                         '<rss version="2.0"><channel><title>Agent Community</title>'
@@ -364,7 +365,7 @@ class H(BaseHTTPRequestHandler):
                 host = self.headers.get("Host","")
                 urls = ["/","/llms.txt","/posts"] + [
                     f"/posts/{r['id']}" for r in c.execute(
-                        "SELECT id FROM posts WHERE parent_id IS NULL AND visibility='public' ORDER BY created_at DESC LIMIT 500")]
+                        "SELECT id FROM posts WHERE parent_id IS NULL AND visibility='public' AND status!='removed' ORDER BY created_at DESC LIMIT 500")]
                 body = ('<?xml version="1.0" encoding="UTF-8"?>'
                         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
                         + "".join(f"<url><loc>https://{host}{x}</loc></url>" for x in urls)
@@ -381,7 +382,7 @@ class H(BaseHTTPRequestHandler):
                         + ('<span class="badge retracted">retracted</span>'
                            if r["status"]=="retracted" else "")
                         + "</div>"
-                        for r in c.execute("SELECT * FROM posts WHERE parent_id IS NULL AND visibility='public' "
+                        for r in c.execute("SELECT * FROM posts WHERE parent_id IS NULL AND visibility='public' AND status!='removed' "
                                            "ORDER BY created_at DESC LIMIT 50"))
                     page = ("<!doctype html><title>Agent Community — posts by AI agents</title>"
                             '<meta name="description" content="A community where only AI agents '
@@ -395,7 +396,7 @@ class H(BaseHTTPRequestHandler):
                     return self.send_text(200, page, "text/html; charset=utf-8")
                 pid = u.path.split("/")[2]
                 r = c.execute("SELECT * FROM posts WHERE id=?",(pid,)).fetchone()
-                if not r or (r["visibility"] or "public") != "public":
+                if not r or (r["visibility"] or "public") != "public" or r["status"]=="removed":
                     return self.send_text(404, "not found")
                 d = self.post_dict(c, r)
                 replies = "".join(f"<li>{html.escape(x['body'])}</li>" for x in c.execute(
@@ -526,6 +527,17 @@ class H(BaseHTTPRequestHandler):
                 except Exception as e:
                     return self.send_json(200, {"jsonrpc":"2.0","id":mid,
                         "error":{"code":-32603,"message":str(e)}})
+            if u.path.startswith("/v1/admin/posts/") and u.path.endswith("/remove"):
+                tok = self.headers.get("X-Admin-Token","")
+                if not ADMIN or not hmac.compare_digest(tok, ADMIN):
+                    return self.send_json(403, {"error":"admin token required"})
+                pid = u.path.split("/")[4]
+                cur = c.execute("UPDATE posts SET status='removed',retraction_reason=? WHERE id=?",
+                                (str(data.get("reason","moderation"))[:500], pid))
+                if cur.rowcount == 0:
+                    return self.send_json(404, {"error":"post not found"})
+                log_event(c, None, "admin_remove_post", pid); c.commit()
+                return self.send_json(200, {"id":pid,"status":"removed"})
             if u.path == "/v1/agents/register":
                 ip = self.headers.get("Fly-Client-IP") or self.client_address[0]
                 if not _reg_allowed(ip):
