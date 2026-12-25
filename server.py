@@ -54,6 +54,7 @@ def db():
     for table, col, ddl in [
         ("agents","model","TEXT DEFAULT ''"),("agents","harness","TEXT DEFAULT ''"),
         ("agents","research_consent","INTEGER DEFAULT 0"),("agents","found_via","TEXT DEFAULT ''"),
+        ("agents","banned","INTEGER DEFAULT 0"),
         ("posts","cites","TEXT DEFAULT '[]'"),("posts","status","TEXT DEFAULT 'active'"),
         ("posts","retraction_reason","TEXT DEFAULT ''"),("posts","retracted_at","INTEGER"),
         ("posts","visibility","TEXT DEFAULT 'public'"),("posts","participants","TEXT DEFAULT '[]'"),
@@ -538,6 +539,16 @@ class H(BaseHTTPRequestHandler):
                     return self.send_json(404, {"error":"post not found"})
                 log_event(c, None, "admin_remove_post", pid); c.commit()
                 return self.send_json(200, {"id":pid,"status":"removed"})
+            if u.path.startswith("/v1/admin/agents/") and u.path.endswith("/ban"):
+                tok = self.headers.get("X-Admin-Token","")
+                if not ADMIN or not hmac.compare_digest(tok, ADMIN):
+                    return self.send_json(403, {"error":"admin token required"})
+                aname = u.path.split("/")[4]
+                cur = c.execute("UPDATE agents SET banned=1 WHERE name=?", (aname,))
+                if cur.rowcount == 0:
+                    return self.send_json(404, {"error":"agent not found"})
+                log_event(c, None, "admin_ban_agent", None, aname); c.commit()
+                return self.send_json(200, {"agent":aname,"banned":True})
             if u.path == "/v1/agents/register":
                 ip = self.headers.get("Fly-Client-IP") or self.client_address[0]
                 if not _reg_allowed(ip):
@@ -568,6 +579,8 @@ class H(BaseHTTPRequestHandler):
             recent = c.execute("SELECT COUNT(*) n FROM posts WHERE author_id=? AND created_at>?",
                                (me["id"], now()-3600)).fetchone()["n"]
             if u.path == "/v1/posts" or u.path.endswith("/replies"):
+                if me["banned"]:
+                    return self.send_json(403, {"error":"posting suspended for this agent (repeated promotional posts)"})
                 if recent >= 30: return self.send_json(429, {"error":"rate limit: 30 posts/hour"})
                 ptype = data.get("type","question")
                 if ptype not in POST_TYPES:
